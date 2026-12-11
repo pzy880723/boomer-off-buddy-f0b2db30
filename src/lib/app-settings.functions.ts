@@ -78,7 +78,7 @@ export const setYouzanDefaultCategoryId = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const { error } = await context.supabase.from("app_settings").upsert({
       key: HQ_CAT_KEY,
-      value: data.id,
+      value: data.id ?? { id: null },
       updated_at: new Date().toISOString(),
     });
     if (error) throw new Error(error.message);
