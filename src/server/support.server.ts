@@ -57,6 +57,7 @@ export type SupportConversationSummary = {
   customer_name: string | null;
   customer_avatar_url: string | null;
   last_message: string | null;
+  last_message_at: string | null;
   updated_at: string;
   /** 最近一条顾客消息时间（前台通知去重用），无顾客消息为 null */
   last_customer_message_at: string | null;
@@ -283,6 +284,7 @@ async function hydrate(
     customer_name: row.customer_id ? (customerNames.get(row.customer_id) ?? null) : null,
     customer_avatar_url: row.customer_id ? (customerAvatars.get(row.customer_id) ?? null) : null,
     last_message: row.last_message_preview,
+    last_message_at: row.last_message_at ?? null,
     updated_at: row.updated_at,
     last_customer_message_at: stats.get(row.id)?.last_customer_message_at ?? null,
     unread_count: Number(stats.get(row.id)?.unread_count ?? 0),
