@@ -9,6 +9,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { computeQuoteFromFacts } from "@/lib/shortage-refund/facts";
 import { loadOrderSnapshot, loadQuoteFacts } from "@/lib/shortage-refund/facts.server";
+import { shippedLineQuantity } from "@/lib/fulfillment-shipping-view";
 
 export type StoreSubOrderItem = {
   fulfillment_item_id: string;
@@ -17,6 +18,7 @@ export type StoreSubOrderItem = {
   image_snapshot: string | null;
   expected_qty: number;
   picked_qty: number;
+  shipped_qty: number;
   declared_shortage_qty: number;
   declarable_qty: number;
 };
@@ -29,6 +31,7 @@ export type StoreSubOrder = {
   store_name: string | null;
   tracking_no: string | null;
   provider: string | null;
+  can_manual_ship: boolean;
   /** 翻筐乐赠礼盲盒件数（随本门店子单一起配货，不另起配送） */
   gift_quantity: number;
   items: StoreSubOrderItem[];
@@ -37,7 +40,8 @@ export type StoreSubOrder = {
 export const getOrderStoreSubOrders = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) => z.object({ orderId: z.string().uuid() }).parse(input))
-  .handler(async ({ data }): Promise<{ order_no: string | null; fulfillment_method: string; shops: StoreSubOrder[] }> => {
+  .handler(async ({ data, context }): Promise<{ order_no: string | null; fulfillment_method: string; shops: StoreSubOrder[] }> => {
+    const { loadManualShippingFacts, manualShippingBlock } = await import("@/server/manual-shipping.server");
     const { data: order } = await supabaseAdmin
       .from("commerce_orders" as never)
       .select("id, order_no, fulfillment_method")
@@ -61,6 +65,8 @@ export const getOrderStoreSubOrders = createServerFn({ method: "GET" })
       items: Array<{ id: string; order_item_id: string | null; expected_qty: number; picked_qty: number }>;
       shipments: Array<{ provider: string | null; tracking_no: string | null; created_at: string }>;
     }>;
+    const manualFacts = new Map(await Promise.all(rows.map(async (row) => [row.id, await loadManualShippingFacts(row.id, context.userId)] as const)));
+    const visibleRows = rows.filter((row) => manualFacts.get(row.id)?.authorized);
 
     const orderItemIds = rows.flatMap((row) => row.items.map((i) => i.order_item_id).filter(Boolean)) as string[];
     const { data: orderItems } = orderItemIds.length
@@ -104,7 +110,7 @@ export const getOrderStoreSubOrders = createServerFn({ method: "GET" })
     return {
       order_no: (order as { order_no: string | null }).order_no ?? null,
       fulfillment_method: (order as { fulfillment_method?: string }).fulfillment_method ?? "shipping",
-      shops: rows.map((row) => {
+      shops: visibleRows.map((row) => {
         const shipment = [...row.shipments].sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
         return {
           fulfillment_id: row.id,
@@ -114,6 +120,7 @@ export const getOrderStoreSubOrders = createServerFn({ method: "GET" })
           store_name: row.location?.name ?? null,
           tracking_no: shipment?.tracking_no ?? null,
           provider: shipment?.provider ?? null,
+          can_manual_ship: manualShippingBlock(manualFacts.get(row.id)!, null) === null,
           gift_quantity: row.location_id ? giftByLocation.get(row.location_id) ?? 0 : 0,
           items: row.items.map((item) => {
             const declaredQty = declared.get(item.id) ?? 0;
@@ -125,6 +132,7 @@ export const getOrderStoreSubOrders = createServerFn({ method: "GET" })
               image_snapshot: snapshot?.image_snapshot ?? null,
               expected_qty: item.expected_qty ?? 0,
               picked_qty: item.picked_qty ?? 0,
+              shipped_qty: shippedLineQuantity(row.status, shipment?.tracking_no ?? null, item.picked_qty ?? 0),
               declared_shortage_qty: declaredQty,
               declarable_qty: Math.max(0, (item.expected_qty ?? 0) - (item.picked_qty ?? 0) - declaredQty),
             };
@@ -151,10 +159,11 @@ export const manualShipStoreSubOrder = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     // 与手持共用同一事务 RPC：门店权限、付款/售后/自提、数量与幂等全部在数据库内一次完成。
-    const { manualShip, normalizeShipProvider } = await import("@/server/handheld-fulfillment-actions");
+    const { normalizeShipProvider } = await import("@/server/handheld-fulfillment-actions");
+    const { safeManualShip } = await import("@/server/manual-shipping.server");
     const carrier = normalizeShipProvider(data.provider);
     if (!carrier) throw new Error("请填写快递公司名称（1–40 字）");
-    const res = await manualShip(supabaseAdmin.rpc.bind(supabaseAdmin) as never, {
+    const res = await safeManualShip({
       actorUserId: context.userId,
       locationId: null,
       fulfillmentId: data.fulfillmentId,

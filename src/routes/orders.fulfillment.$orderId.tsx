@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import {
   type StoreSubOrderItem,
 } from "@/lib/fulfillment-shortage.functions";
 import { PickupRowActions } from "@/components/orders/pickup-row-actions";
+import { manualShipLineQuantity } from "@/lib/fulfillment-shipping-view";
 
 export const Route = createFileRoute("/orders/fulfillment/$orderId")({
   head: () => ({
@@ -75,6 +76,7 @@ function ShopCard({ shop, orderId, pickup, flash }: { shop: StoreSubOrder; order
   const [shortageFor, setShortageFor] = useState<StoreSubOrderItem | null>(null);
   const [shortageQty, setShortageQty] = useState("1");
   const [reason, setReason] = useState("");
+  const manualAttempt = useRef<{ fingerprint: string; id: string } | null>(null);
 
   const invalidate = () =>
     queryClient.invalidateQueries({ queryKey: ["order-store-sub-orders", orderId] });
@@ -84,12 +86,14 @@ function ShopCard({ shop, orderId, pickup, flash }: { shop: StoreSubOrder; order
       const lines = shop.items
         .map((item) => ({
           fulfillmentItemId: item.fulfillment_item_id,
-          quantity: Number(quantities[item.fulfillment_item_id] ?? 0),
+          quantity: Number(quantities[item.fulfillment_item_id] ?? manualShipLineQuantity(item.expected_qty, item.declared_shortage_qty)),
         }))
         .filter((line) => Number.isInteger(line.quantity) && line.quantity > 0);
       if (lines.length === 0) throw new Error("请填写本次发货数量");
+      const fingerprint = JSON.stringify({ provider, trackingNo, lines });
+      if (manualAttempt.current?.fingerprint !== fingerprint) manualAttempt.current = { fingerprint, id: newOpId() };
       return ship({
-        data: { fulfillmentId: shop.fulfillment_id, provider, trackingNo, clientOpId: newOpId(), lines },
+        data: { fulfillmentId: shop.fulfillment_id, provider, trackingNo, clientOpId: manualAttempt.current.id, lines },
       });
     },
     onSuccess: async () => {
@@ -97,6 +101,7 @@ function ShopCard({ shop, orderId, pickup, flash }: { shop: StoreSubOrder; order
       setProvider("");
       setTrackingNo("");
       setQuantities({});
+      manualAttempt.current = null;
       await invalidate();
     },
     onError: (error: Error) => toast.error(error.message),
@@ -166,13 +171,13 @@ function ShopCard({ shop, orderId, pickup, flash }: { shop: StoreSubOrder; order
             >
               <span className="flex-1 text-sm">{item.title}</span>
               <span className="text-muted-foreground text-xs">
-                应发 {item.expected_qty} · 已发 {item.picked_qty} · 缺货 {item.declared_shortage_qty}
+                应发 {item.expected_qty} · 已拣 {item.picked_qty} · 已发 {item.shipped_qty} · 缺货 {item.declared_shortage_qty}
               </span>
               <Input
                 className="w-24"
                 inputMode="numeric"
                 placeholder="本次发货"
-                value={quantities[item.fulfillment_item_id] ?? ""}
+                value={quantities[item.fulfillment_item_id] ?? (!pickup && !flash ? String(manualShipLineQuantity(item.expected_qty, item.declared_shortage_qty)) : "")}
                 onChange={(event) =>
                   setQuantities((prev) => ({ ...prev, [item.fulfillment_item_id]: event.target.value }))
                 }
@@ -238,7 +243,7 @@ function ShopCard({ shop, orderId, pickup, flash }: { shop: StoreSubOrder; order
           <div className="flex items-end">
             <Button
               className="w-full"
-              disabled={!provider || trackingNo.length < 4 || shipMutation.isPending}
+              disabled={!shop.can_manual_ship || !provider || trackingNo.length < 4 || shipMutation.isPending}
               onClick={() => shipMutation.mutate()}
             >
               登记发货

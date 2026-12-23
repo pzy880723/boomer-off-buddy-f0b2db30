@@ -15,6 +15,7 @@ import {
 } from "@/server/handheld-fulfillment-access.server";
 import { signSkuImagePaths } from "@/lib/sku-image-resolver.server";
 import { pickImageUrl } from "@/server/handheld-orders.server";
+import { loadManualShippingFacts, manualShippingBlock } from "@/server/manual-shipping.server";
 
 export const Route = createFileRoute("/api/public/handheld/fulfillments/$id")({
   server: {
@@ -99,6 +100,7 @@ export const Route = createFileRoute("/api/public/handheld/fulfillments/$id")({
           provider?: string | null;
           tracking_no?: string | null;
         } | null;
+        const manualFacts = await loadManualShippingFacts(params.id, access.userId).catch(() => null);
 
         return ok({
           ...row,
@@ -106,6 +108,7 @@ export const Route = createFileRoute("/api/public/handheld/fulfillments/$id")({
           workflow_version: FULFILLMENT_WORKFLOW_VERSION,
           scope: access.scope,
           can_write: writeDecision.ok,
+          can_manual_ship: !!manualFacts && manualShippingBlock(manualFacts, auth.device.location_id ?? null) === null,
           write_blocked_reason: writeDecision.ok ? null : writeDecision.code,
           can_complete_pick: guard.can_complete_pick,
           complete_pick_blocked_reasons: guard.blocked_reasons,

@@ -35,6 +35,10 @@ const SHIP_STATUS: Record<string, number> = {
   invalid_lines: 422, qty_exceeded: 422, lines_incomplete: 422, nothing_to_ship: 409, shortage_blocked: 409,
 };
 export const SHIP_MESSAGES: Record<string, string> = {
+  automatic_courier: "自动叫件请使用原快递预约流程，不能手工登记",
+  unsupported_method: "该订单不支持普通快递手工登记",
+  lines_unpicked: "请先拣齐本门店子单全部应发商品",
+  service_unavailable: "子单或快递状态暂时不可用，请用同一操作编号重试",
   shipped: "已登记发货", delivered: "已登记闪送送达", forbidden: "你没有该门店的发货权限", location_forbidden: "该子单不属于本设备门店",
   not_found: "子单不存在", pickup_order: "门店自提订单请使用提货码核销，不能登记快递发货",
   flash_order: "同城闪送订单请使用闪送送达登记，不能登记快递单号",
@@ -121,7 +125,7 @@ export async function manualShip(
     status: ok ? 200 : (SHIP_STATUS[result] ?? 409),
     body: {
       ok, result, message: SHIP_MESSAGES[result] ?? "登记发货失败",
-      ...(ok ? { replayed: r.replayed === true, shipment: { id: r.shipment_id, fulfillment_id: r.fulfillment_id, provider: r.provider, carrier_label: r.carrier_label ?? null, tracking_no: r.tracking_no, status: "booked" } } : {}),
+      ...(ok ? { fulfillment_id: r.fulfillment_id, tracking_no: r.tracking_no, replayed: r.replayed === true, shipment: { id: r.shipment_id, fulfillment_id: r.fulfillment_id, provider: r.provider, carrier_label: r.carrier_label ?? null, tracking_no: r.tracking_no, status: "booked" } } : {}),
     },
   };
 }
